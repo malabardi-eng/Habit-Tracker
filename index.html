@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>%F0%9F%A7%AD</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Caveat:wght@400;600&family=Rock+Salt&family=VT323&display=swap">
 <style>
 :root{
   color-scheme:light;
@@ -2806,7 +2806,7 @@ function polaroidFitCaption(ta){
   const need=el.offsetTop+el.offsetHeight+16; if(body.offsetHeight<need) body.style.minHeight=need+"px";
 }
 /* ---- Caratteri: uno per l'agenda (giorni, note, mese), uno per ogni post-it ----
-   Tutti già presenti su Mac e iPhone; altrove si usa il carattere simile indicato dopo. Salvati in habit_impostazioni
+   I primi già presenti su Mac e iPhone, gli ultimi tre da Google Fonts; altrove si usa il carattere simile indicato dopo. Salvati in habit_impostazioni
    («agenda_carattere» e «postit_caratteri», id del post-it → carattere), quindi uguali su ogni dispositivo. */
 const FONTS={
   normale:["Normale","var(--font-body)"],
@@ -2814,7 +2814,11 @@ const FONTS={
   mano:["Noteworthy","Noteworthy,'Segoe Print','Bradley Hand',cursive"],
   corsivo:["Bradley Hand","'Bradley Hand','Segoe Script',cursive"],
   lavagna:["Chalkboard","'Chalkboard SE',Chalkboard,'Comic Sans MS',cursive"],
-  georgia:["Georgia","Georgia,'Times New Roman',serif"]
+  georgia:["Georgia","Georgia,'Times New Roman',serif"],
+  // Da Google Fonts (caricati con gli altri caratteri della pagina): uguali su Mac, iPhone e altrove.
+  caveat:["Caveat","'Caveat',Noteworthy,cursive"],
+  rocksalt:["Rock Salt","'Rock Salt','Bradley Hand',cursive"],
+  vt323:["VT323","'VT323','Courier New',monospace"]
 };
 const Fonts={
   css(k){ return(FONTS[k]||FONTS.normale)[1]; },
