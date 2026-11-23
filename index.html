@@ -2856,7 +2856,7 @@ function openAgendaFontModal(target="agenda"){
   openModal(`
     <div class="modal-head"><h3>${diary?"Carattere del diario":"Carattere dell'agenda"}</h3><button class="icon-btn" data-close>✕</button></div>
     <form id="agfont-form" class="modal-form">
-      <p class="card-text">${diary?"Vale per il testo di tutte le pagine del diario, su tutti i tuoi dispositivi. Post-it e polaroid hanno il loro carattere (⋯ sopra).":"Vale per gli impegni dei giorni, le note della settimana e il mese, su tutti i tuoi dispositivi. I post-it hanno il loro carattere (⋯ sul post-it)."}</p>
+      <p class="card-text">${diary?"Vale per il testo di tutte le pagine del diario, su tutti i tuoi dispositivi. Post-it e polaroid hanno il loro carattere (⋯ sopra).":"Vale per gli impegni dei giorni, le note della settimana e il mese, su tutti i tuoi dispositivi. I post-it hanno il loro carattere (⋯ sul post-it). Per un solo appuntamento toccalo e scegli «Carattere» in «Aspetto nell'agenda»."} Per cambiare il carattere solo di alcune parole selezionale e usa «Abc» nella barra del formato.</p>
       <div class="pi-preview" id="agfont-preview" style="height:auto;padding:12px 14px"><div class="ruled notes-edit" style="min-height:0">10:00 Dentista<br>• Comprare il pane<br>1. Chiamare Luca</div></div>
       <div class="row"><label>Carattere</label><div class="pi-picker">${fontPickerHTML("font",cur)}</div></div>
       <div class="modal-actions"><span></span><div><button type="button" class="btn btn-ghost" data-close>Annulla</button><button type="submit" class="btn btn-primary">Usa questo carattere</button></div></div>
@@ -3637,11 +3637,16 @@ function notesToHTML(text){
 const NF_SIZES=[["z1","Piccolo"],["","Normale"],["z3","Grande"],["z4","Molto grande"]];
 const NF_COLORS=[["c1","Rosso"],["c2","Blu"],["c3","Verde"],["c4","Viola"]];
 const NF_MARKS=[["h1","Giallo"],["h2","Verde"],["h3","Rosa"],["h4","Azzurro"]];
-// Da un elenco qualsiasi di segni allo stile in ordine fisso (b i z c h); i segni sconosciuti si ignorano.
+// Carattere solo delle parole scelte: segno «f» + nome del carattere (es. «fmacchina»); vuoto = quello dell'agenda.
+const NF_FONTS=Object.keys(FONTS).filter(k=>k!=="normale");
+// Da un elenco qualsiasi di segni allo stile in ordine fisso (b i z c h f); i segni sconosciuti si ignorano.
 function nfNorm(tokens){
   const t=String(tokens||"").split(/\s+/), pick=re=>t.filter(x=>re.test(x)).pop()||"";
-  return [t.includes("b")?"b":"",t.includes("i")?"i":"",pick(/^z[134]$/),pick(/^c[1-4]$/),pick(/^h[1-4]$/)].filter(Boolean).join(" ");
+  const f=t.filter(x=>/^f[a-z0-9]+$/.test(x)&&NF_FONTS.includes(x.slice(1))).pop()||"";
+  return [t.includes("b")?"b":"",t.includes("i")?"i":"",pick(/^z[134]$/),pick(/^c[1-4]$/),pick(/^h[1-4]$/),f].filter(Boolean).join(" ");
 }
+// Le classi .nf-f<carattere> si creano dall'elenco dei caratteri, così restano sempre allineate.
+(function(){ const st=document.createElement("style"); st.textContent=NF_FONTS.map(k=>`.nf-f${k}{font-family:${FONTS[k][1]};}`).join(""); document.head.appendChild(st); })();
 function nfClasses(st){ return st?st.split(" ").map(x=>"nf-"+x).join(" "):""; }
 const NF_RUN=/<f((?: [a-z0-9]+)*)>([^<]*)<\/f>/g;
 const nfUnesc=s=>s.replace(/&lt;/g,"<").replace(/&amp;/g,"&");
@@ -3673,7 +3678,7 @@ function nfStyleOf(el,inherited){
   const t=inherited?inherited.split(" "):[];
   if(/^(B|STRONG)$/.test(el.nodeName)) t.push("b");
   if(/^(I|EM)$/.test(el.nodeName)) t.push("i");
-  for(const c of el.classList||[]) if(/^nf-([bi]|z[134]|c[1-4]|h[1-4])$/.test(c)) t.push(c.slice(3));
+  for(const c of el.classList||[]) if(/^nf-([bi]|z[134]|c[1-4]|h[1-4]|f[a-z0-9]+)$/.test(c)) t.push(c.slice(3));
   return nfNorm(t.join(" "));
 }
 // Come notesNodeText, ma tiene lo stile di ogni pezzo di testo; «\n» separa le righe.
@@ -3714,10 +3719,10 @@ function nfNodeAt(line,offset){
 // Cambia lo stile del pezzo [from,to) di un tratto: {b:"toggle"}… viene già deciso prima (true/false), z/c/h è il nuovo valore.
 function nfApply(st,change){
   const t=st?st.split(" "):[], has=x=>t.includes(x);
-  let b=has("b"), i=has("i"), z=t.find(x=>/^z/.test(x))||"", c=t.find(x=>/^c/.test(x))||"", h=t.find(x=>/^h/.test(x))||"";
+  let b=has("b"), i=has("i"), z=t.find(x=>/^z/.test(x))||"", c=t.find(x=>/^c/.test(x))||"", h=t.find(x=>/^h/.test(x))||"", f=t.find(x=>/^f/.test(x))||"";
   if("b" in change) b=change.b; if("i" in change) i=change.i;
-  if("z" in change) z=change.z; if("c" in change) c=change.c; if("h" in change) h=change.h;
-  return nfNorm([b?"b":"",i?"i":"",z,c,h].join(" "));
+  if("z" in change) z=change.z; if("c" in change) c=change.c; if("h" in change) h=change.h; if("f" in change) f=change.f;
+  return nfNorm([b?"b":"",i?"i":"",z,c,h,f].join(" "));
 }
 // Pulsanti della barra «Formato»: sulle parole selezionate; senza selezione, su tutta la riga del cursore.
 function notesFormat(ed,kind,value){
@@ -3771,6 +3776,7 @@ function notesFormatBarHTML(){
     b("b","",`<b>G</b>`,"Grassetto sulle parole selezionate (⌘B)")+b("i","",`<i style="font-family:Georgia,serif">C</i>`,"Corsivo sulle parole selezionate (⌘I)")+sep+
     menu("z",`<span>Aa</span>`,"Grandezza del testo",NF_SIZES.map(([z,l],k)=>item("z",z,`<span style="font-size:${[.72,.86,1.02,1.2][k]}rem;font-weight:600">A</span>`,l)).join(""))+
     menu("c",`<b class="nf-c1">A</b>`,"Colore del testo",item("c","",`<b>A</b>`,"Normale")+NF_COLORS.map(([c,l])=>item("c",c,`<b class="nf-${c}">A</b>`,l)).join(""))+
+    menu("f",`<span style="font-family:${escapeHTML(FONTS.corsivo[1])}">Abc</span>`,"Carattere delle parole selezionate",item("f","",`<span>Abc</span>`,"Come l'agenda")+NF_FONTS.map(k=>item("f","f"+k,`<span style="font-family:${escapeHTML(FONTS[k][1])}">Abc</span>`,FONTS[k][0])).join(""))+
     menu("h",`<i class="sw-hl" style="background:var(--nf-h1)"></i>`,"Evidenziatore",item("h","",`<i class="sw-hl none"></i>`,"Nessuno")+NF_MARKS.map(([h,l])=>item("h",h,`<i class="sw-hl" style="background:var(--nf-${h})"></i>`,l)).join(""))+
     `</div>`;
 }
@@ -3799,18 +3805,19 @@ const AgendaStyles={
   }
 };
 function nfStylePickerHTML(st){
-  const t=st?st.split(" "):[], z=t.find(x=>/^z/.test(x))||"", c=t.find(x=>/^c/.test(x))||"", h=t.find(x=>/^h/.test(x))||"";
-  const select=(name,cur,opts)=>`<select name="${name}" aria-label="${name==="nf-z"?"Grandezza":name==="nf-c"?"Colore":"Evidenziatore"}">${opts.map(([v,l])=>`<option value="${v}" ${cur===v?"selected":""}>${escapeHTML(l)}</option>`).join("")}</select>`;
+  const t=st?st.split(" "):[], z=t.find(x=>/^z/.test(x))||"", c=t.find(x=>/^c/.test(x))||"", h=t.find(x=>/^h/.test(x))||"", f=t.find(x=>/^f/.test(x))||"";
+  const select=(name,cur,opts)=>`<select name="${name}" aria-label="${{"nf-z":"Grandezza","nf-c":"Colore","nf-h":"Evidenziatore","nf-f":"Carattere"}[name]}">${opts.map(([v,l])=>`<option value="${v}" ${cur===v?"selected":""}>${escapeHTML(l)}</option>`).join("")}</select>`;
   return `<div class="nf-style-picks">
     <div><span class="lbl">Stile</span><label title="Grassetto"><input type="checkbox" name="nf-b" ${t.includes("b")?"checked":""} aria-label="Grassetto"><span class="nf-btn"><b>G</b></span></label><label title="Corsivo"><input type="checkbox" name="nf-i" ${t.includes("i")?"checked":""} aria-label="Corsivo"><span class="nf-btn"><i style="font-family:Georgia,serif">C</i></span></label></div>
     <div><span class="lbl">Grandezza</span>${select("nf-z",z,NF_SIZES)}</div>
     <div><span class="lbl">Colore</span>${select("nf-c",c,[["","Normale"],...NF_COLORS])}</div>
     <div><span class="lbl">Evidenziatore</span>${select("nf-h",h,[["","Nessuno"],...NF_MARKS])}</div>
+    <div><span class="lbl">Carattere</span>${select("nf-f",f,[["","Come l'agenda"],...NF_FONTS.map(k=>["f"+k,FONTS[k][0]])])}</div>
   </div>`;
 }
 function nfStyleFromForm(form){
   return nfNorm([form.querySelector("[name=nf-b]").checked?"b":"",form.querySelector("[name=nf-i]").checked?"i":"",
-    form.querySelector("[name=nf-z]").value,form.querySelector("[name=nf-c]").value,form.querySelector("[name=nf-h]").value].join(" "));
+    form.querySelector("[name=nf-z]").value,form.querySelector("[name=nf-c]").value,form.querySelector("[name=nf-h]").value,form.querySelector("[name=nf-f]").value].join(" "));
 }
 const NOTES_BLOCK=/^(DIV|P|LI|H[1-6])$/;
 function notesNodeText(n){
@@ -4048,7 +4055,7 @@ function agendaDayEvents(iso){
   return ev;
 }
 function agendaViewsHTML(){
-  return `<button type="button" class="btn btn-ghost btn-sm" data-action="agenda-font" title="Scegli il carattere dell'agenda: ${escapeHTML(FONTS[Fonts.agenda()][0])}" style="font-family:${escapeHTML(Fonts.css(Fonts.agenda()))}">Aa Carattere</button><div class="seg" role="tablist" aria-label="Vista dell'agenda">${[["settimana","Settimana"],["mese","Mese"],["anno","Anno"]].map(([id,l])=>`<button type="button" role="tab" aria-selected="${state.agendaView===id}" class="${state.agendaView===id?"active":""}" data-action="agenda-view" data-view="${id}">${l}</button>`).join("")}</div>`;
+  return `<button type="button" class="btn btn-ghost btn-sm" data-action="agenda-font" title="Scegli il carattere dell'agenda: ${escapeHTML(FONTS[Fonts.agenda()][0])}" style="font-family:${escapeHTML(Fonts.css(Fonts.agenda()))}">Aa Carattere di base</button><div class="seg" role="tablist" aria-label="Vista dell'agenda">${[["settimana","Settimana"],["mese","Mese"],["anno","Anno"]].map(([id,l])=>`<button type="button" role="tab" aria-selected="${state.agendaView===id}" class="${state.agendaView===id?"active":""}" data-action="agenda-view" data-view="${id}">${l}</button>`).join("")}</div>`;
 }
 // Mese: griglia da lunedì a domenica con le prime voci di ogni giorno; tocca un giorno per aprire la sua settimana.
 function renderAgendaMonth(){
@@ -4113,7 +4120,7 @@ function renderAgenda(){
     ["Modificare e spostare","tocca il testo per modificarlo, eliminarlo o spostarlo (+1 giorno, +1 settimana o un'altra data). Con la maniglia ⠿ trascini un appuntamento su un altro giorno della settimana o più su e più giù nello stesso giorno (quelli con l'orario restano in ordine di ora)."],
     ["Note della settimana","tocca una riga qualsiasi del foglio, anche a metà o in fondo, per cominciare a scrivere lì. Una riga fatta o che non ti serve più puoi barrarla con «Barra riga» (o ⌘⇧X): resta scritta, barrata. Con «• Elenco» e «1. Elenco» fai elenchi puntati o numerati (Invio continua l'elenco, Invio su una voce vuota lo chiude)."],
     ["Formato del testo","seleziona le parole e scegli <b>G</b> grassetto, <i>C</i> corsivo (⌘B, ⌘I), nei menu a tendina la grandezza (Aa), il colore o l'evidenziatore; senza selezione vale per tutta la riga. Per dare colore o evidenziatore a un appuntamento toccalo e scegli «Aspetto nell'agenda»."],
-    ["Carattere","con «Aa Carattere» scegli il carattere dell'agenda."],
+    ["Carattere","per cambiare solo alcune parole selezionale e scegli il carattere con «Abc» nella barra del formato (come grassetto e colore); per un solo appuntamento toccalo e scegli «Carattere» in «Aspetto nell'agenda». «Aa Carattere di base» in alto cambia invece il carattere di tutta l'agenda."],
     ["Post-it","con «＋ Post-it» attacchi un foglietto colorato alla settimana: scrivici sopra e spostalo trascinando la striscia in alto; con ⋯ cambi colore, carta, fermaglio e carattere o lo stacchi; sempre da ⋯ lo porti alla settimana prima, a quella dopo o a un'altra settimana (comodo per le cose non fatte)."],
     ["Forme","con «＋ Forme», in alto su ciascuna pagina, aggiungi linee, frecce, rettangoli, cerchi, connettori a gomito, frecce piene, riquadri di testo e immagini: trascinali per spostarli, usa i pallini per allargarli o girarli (le linee si tirano dalle estremità) e la barra che compare sopra per colore, contorno o pieno, spessore, grandezza o per eliminarli."]];
   const intro=`<div class="agenda-legend-bar"><button type="button" class="btn btn-ghost btn-sm" data-action="agenda-legend" aria-expanded="${state.agendaLegend}" aria-controls="agenda-legend">📖 Legenda ${state.agendaLegend?"▴":"▾"}</button></div>`+
