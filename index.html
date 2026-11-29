@@ -194,6 +194,8 @@ h1,h2,h3{font-family:var(--font-display);text-wrap:balance;margin:0;}
 .rdesc{color:var(--ink-soft);font-size:.82rem;margin-top:2px;white-space:pre-wrap;}
 .text-link{color:var(--c-sport);text-decoration:underline;overflow-wrap:anywhere;}
 .text-link:hover{opacity:.8;}
+.ag-link{flex:none;display:inline-flex;align-items:center;margin-left:4px;padding:1px 8px;border-radius:999px;border:1px solid currentColor;font-size:.74rem;line-height:1.5;text-decoration:none;white-space:nowrap;color:var(--c-todo,var(--c-sport));}
+.notes-edit a.text-link{cursor:pointer;}
 .entry-links{display:flex;flex-direction:column;gap:4px;font-size:.8rem;margin-top:2px;}
 .ractions{display:flex;gap:2px;flex-shrink:0;}
 
@@ -1103,6 +1105,20 @@ function linkifyHTML(str){
   }
   return out+escapeHTML(text.slice(last));
 }
+// Link negli appuntamenti: dal titolo e dalle note diventano pulsanti («▶ YouTube», «🔗 sito») da toccare.
+const URL_RE=/https?:\/\/[^\s<>"']+/g, HAS_URL=/https?:\/\//;
+function urlsIn(...texts){
+  const out=[];
+  for(const t of texts) for(const m of String(t||"").matchAll(URL_RE)){ const u=m[0].replace(/[.,;:!?)\]»]+$/,""); if(!out.includes(u)) out.push(u); }
+  return out.slice(0,4);
+}
+function linkLabel(u){
+  try{ const h=new URL(u).hostname.replace(/^(www|m)\./,""); return /(^|\.)youtube\.com$|^youtu\.be$/.test(h)?"▶ YouTube":"🔗 "+h; }
+  catch(_){ return "🔗 link"; }
+}
+// Il titolo senza gli indirizzi (restano nei pulsanti); se c'era solo il link resta «Link».
+function titleNoUrls(t){ return String(t||"").replace(URL_RE,"").replace(/\s{2,}/g," ").replace(/\s+([,.;:])/g,"$1").trim()||(urlsIn(t).length?"Link":""); }
+function linkChipsHTML(urls){ return urls.map(u=>`<a class="text-link ag-link" href="${escapeHTML(u)}" target="_blank" rel="noopener noreferrer" title="Apri ${escapeHTML(u)}">${escapeHTML(linkLabel(u))}</a>`).join(""); }
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,9);}
 function slugify(str){return str.toLowerCase().trim().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"")||uid();}
 function normalizeDuration(v){if(v===undefined||v===null||v==="")return null;const n=Math.round(Number(v));if(!Number.isFinite(n)||n<=0)return null;return n;}
@@ -2269,7 +2285,7 @@ function todoRowHTML(item,{compact=false}={}){
   return `<div class="todo-row ${done?"done":""}">
     <button type="button" class="todo-check ${done?"done":""}" data-action="${done?"todo-undo":"todo-done"}" data-id="${t.id}" data-occ="${occ}" title="${done?"Segna di nuovo come da fare":"Segna come fatta"}" aria-label="${done?"Segna di nuovo come da fare":"Segna come fatta"}: ${escapeHTML(t.title)}">${done?"✓":""}</button>
     <div class="rmain" data-action="todo-edit" data-id="${t.id}" style="cursor:pointer">
-      <div class="rtitle">${escapeHTML(t.title)}</div>
+      <div class="rtitle">${escapeHTML(titleNoUrls(t.title))}${linkChipsHTML(urlsIn(t.title))}</div>
       ${chips.length?`<div class="todo-meta">${chips.join("")}</div>`:""}
       ${t.notes&&!compact?`<div class="rdesc">${linkifyHTML(t.notes)}</div>`:""}
     </div>
@@ -3628,8 +3644,29 @@ function autosizeRuled(el){ el.style.height="auto"; el.style.height=el.scrollHei
 // Note della settimana: testo libero, una riga barrata si salva come «~~testo~~» (come in Markdown).
 function notesStruck(line){ const m=/^~~(.*\S.*)~~$/.exec(line); return m?m[1]:null; }
 function notesToHTML(text){
-  return text.split("\n").map(l=>{ const s=notesStruck(l); return s===null?`<div>${nfLineHTML(l)||"<br>"}</div>`:`<div class="struck">${nfLineHTML(s)}</div>`; }).join("");
+  return text.split("\n").map(l=>{ const s=notesStruck(l); return s===null?`<div>${notesLineHTML(l)||"<br>"}</div>`:`<div class="struck">${notesLineHTML(s)}</div>`; }).join("");
 }
+// Come nfLineHTML, ma gli indirizzi web diventano link (si aprono con un clic; il testo salvato non cambia).
+function notesLineHTML(line){ return nfParse(line).map(r=>r.st?`<span class="${nfClasses(r.st)}">${linkifyHTML(r.text)}</span>`:linkifyHTML(r.text)).join(""); }
+// Gli indirizzi appena scritti o incollati nel foglio diventano link; la riga del cursore no, finché ci si scrive.
+function notesLinkify(ed,{skipCaretLine=true}={}){
+  const sel=getSelection(), caretLine=skipCaretLine&&sel.rangeCount&&ed.contains(sel.anchorNode)?notesLineOf(ed,sel.anchorNode):null;
+  for(const line of ed.children){
+    if(line===caretLine) continue;
+    const w=document.createTreeWalker(line,NodeFilter.SHOW_TEXT), nodes=[]; let n;
+    while((n=w.nextNode())) if(!n.parentNode.closest("a")&&HAS_URL.test(n.nodeValue)) nodes.push(n);
+    for(const tn of nodes){
+      const frag=document.createElement("span"); frag.innerHTML=linkifyHTML(tn.nodeValue);
+      tn.replaceWith(...frag.childNodes);
+    }
+  }
+}
+// Un clic su un link del foglio lo apre in un'altra scheda (per correggerlo: cursore dopo il link e tasti freccia/cancella).
+document.addEventListener("click",e=>{
+  const a=e.target.closest&&e.target.closest(".notes-edit a.text-link"); if(!a) return;
+  const s=getSelection(); if(s&&!s.isCollapsed) return;
+  e.preventDefault(); window.open(a.href,"_blank","noopener");
+});
 /* Formattazione: grassetto, corsivo, 4 grandezze, 4 colori, 4 evidenziatori.
    Nelle note ogni tratto formattato è salvato nella sua riga come «<f b i z3 c2 h1>testo</f>»; le righe senza
    formattazione restano testo semplice come prima. Nelle righe formattate «&» e «<» del testo diventano «&amp;» e «&lt;».
@@ -3758,6 +3795,7 @@ function notesFormat(ed,kind,value){
     const merged=[]; for(const r of out){ const p=merged[merged.length-1]; if(p&&p.st===r.st) p.text+=r.text; else merged.push({...r}); }
     line.replaceChildren(...merged.map(r=>{ if(!r.st) return document.createTextNode(r.text); const sp=document.createElement("span"); sp.className=nfClasses(r.st); sp.textContent=r.text; return sp; }));
     if(!line.firstChild) line.innerHTML="<br>";
+    else for(const tn of [...line.querySelectorAll("*")].flatMap(x=>[...x.childNodes]).concat([...line.childNodes]).filter(x=>x.nodeType===3&&HAS_URL.test(x.nodeValue))){ const f=document.createElement("span"); f.innerHTML=linkifyHTML(tn.nodeValue); tn.replaceWith(...f.childNodes); }
   });
   // Rimette la selezione (o il cursore) dove era.
   const r=document.createRange();
@@ -4031,7 +4069,7 @@ function agendaDayHTML(iso,today){
     // Le ricorrenti non si trascinano: spostarle cambierebbe tutte le ripetizioni.
     return `<div class="ag-item ${done?"done":""} ${i.late?"late":""}" data-drag-item="${t.id}">${t.recurrence?`<span class="drag-grip off" aria-hidden="true">⠿</span>`:`<span class="drag-grip" data-drag-grip title="Trascina su un altro giorno o in un altro punto" aria-hidden="true">⠿</span>`}
       <button type="button" class="todo-check ${done?"done":""}" data-action="${done?"todo-undo":"todo-done"}" data-id="${t.id}" data-occ="${i.occurrence||""}" title="${done?"Segna di nuovo come da fare":"Segna come fatta"}" aria-label="${done?"Segna di nuovo come da fare":"Segna come fatta"}: ${escapeHTML(t.title)}">${done?"✓":""}</button>
-      <button type="button" class="ag-title" data-action="todo-edit" data-id="${t.id}" title="Modifica o elimina">${(c=>c?`<span class="gcal-dot" style="background:${escapeHTML(c.colore)}" title="${escapeHTML(c.nome)}"></span>`:"")(GCal.connected()&&t.gcal_event_id&&GCal.calendar(t.gcal_calendar_id))}${t.due_time?`<span class="ag-time">${todoTimeLabel(t)}</span>`:""}${(st=>st?`<span class="${nfClasses(st)}">${escapeHTML(t.title)}</span>`:escapeHTML(t.title))(AgendaStyles.get(t.id))}${t.recurrence?` <span title="${escapeHTML(describeRecurrenceIT(t.recurrence))}">🔁</span>`:""}</button>
+      <button type="button" class="ag-title" data-action="todo-edit" data-id="${t.id}" title="Modifica o elimina">${(c=>c?`<span class="gcal-dot" style="background:${escapeHTML(c.colore)}" title="${escapeHTML(c.nome)}"></span>`:"")(GCal.connected()&&t.gcal_event_id&&GCal.calendar(t.gcal_calendar_id))}${t.due_time?`<span class="ag-time">${todoTimeLabel(t)}</span>`:""}${(st=>st?`<span class="${nfClasses(st)}">${escapeHTML(titleNoUrls(t.title))}</span>`:escapeHTML(titleNoUrls(t.title)))(AgendaStyles.get(t.id))}${t.recurrence?` <span title="${escapeHTML(describeRecurrenceIT(t.recurrence))}">🔁</span>`:""}</button>${linkChipsHTML(urlsIn(t.title,t.notes))}
     </div>`;
   }).join("");
   const marks=projectMarksForDay(iso).map(m=>`<div class="ag-item ag-proj"><span class="ag-proj-icon" aria-hidden="true">${m.icon}</span><button type="button" class="ag-title" data-action="project-open" data-id="${m.p.id}" title="Apri il progetto">${m.label}${escapeHTML(m.p.title)}</button></div>`).join("");
@@ -4049,7 +4087,7 @@ function agendaDayHTML(iso,today){
 }
 // Contenuto di un giorno per mese e anno: appuntamenti in ordine di orario, poi l'eventuale testo libero vecchio.
 function agendaDayEvents(iso){
-  const ev=agendaItemsForDay(iso).map(i=>({time:i.todo.due_time?i.todo.due_time.slice(0,5):"",title:i.todo.title,done:!!i.done,late:!!i.late,st:AgendaStyles.get(i.todo.id)}));
+  const ev=agendaItemsForDay(iso).map(i=>({time:i.todo.due_time?i.todo.due_time.slice(0,5):"",title:titleNoUrls(i.todo.title)+(urlsIn(i.todo.title,i.todo.notes).length?" 🔗":""),done:!!i.done,late:!!i.late,st:AgendaStyles.get(i.todo.id)}));
   for(const l of Agenda.value("d",iso).split("\n").map(l=>l.trim()).filter(Boolean)) ev.push({time:"",title:l,text:true});
   for(const m of projectMarksForDay(iso)) ev.unshift({time:"",title:m.icon+" "+m.p.title,proj:true});
   return ev;
@@ -4116,9 +4154,9 @@ function renderAgenda(){
   // La spiegazione resta nascosta: si apre con «📖 Legenda» quando serve (scelta di Massimo).
   const legendItems=[
     ["Viste","in «Settimana» a sinistra gli appuntamenti di ogni giorno, a destra le note della settimana; «Mese» e «Anno» mostrano il calendario come sul telefono (tocca un giorno o un mese per aprirlo)."],
-    ["Appuntamenti","scrivi una riga e premi Invio: diventa un appuntamento con il suo cerchietto da spuntare, che trovi anche in Da fare. Se la riga inizia con un'ora (es. «10:00 dentista») viene messa in ordine di orario; con «14:30-15:30 call» segni anche l'ora di fine (o toccalo e scrivila in «Fine»)."],
+    ["Appuntamenti","scrivi una riga e premi Invio: diventa un appuntamento con il suo cerchietto da spuntare, che trovi anche in Da fare. Se la riga inizia con un'ora (es. «10:00 dentista») viene messa in ordine di orario; con «14:30-15:30 call» segni anche l'ora di fine (o toccalo e scrivila in «Fine»). Se nella riga o nelle note dell'appuntamento incolli un indirizzo (es. un video YouTube), accanto compare il pulsante «▶ YouTube» o «🔗 sito»: toccalo e si apre."],
     ["Modificare e spostare","tocca il testo per modificarlo, eliminarlo o spostarlo (+1 giorno, +1 settimana o un'altra data). Con la maniglia ⠿ trascini un appuntamento su un altro giorno della settimana o più su e più giù nello stesso giorno (quelli con l'orario restano in ordine di ora)."],
-    ["Note della settimana","tocca una riga qualsiasi del foglio, anche a metà o in fondo, per cominciare a scrivere lì. Una riga fatta o che non ti serve più puoi barrarla con «Barra riga» (o ⌘⇧X): resta scritta, barrata. Con «• Elenco» e «1. Elenco» fai elenchi puntati o numerati (Invio continua l'elenco, Invio su una voce vuota lo chiude)."],
+    ["Note della settimana","tocca una riga qualsiasi del foglio, anche a metà o in fondo, per cominciare a scrivere lì. Gli indirizzi web (incollati o scritti) diventano link: un clic e si aprono; per correggerne uno metti il cursore subito dopo e usa i tasti. Una riga fatta o che non ti serve più puoi barrarla con «Barra riga» (o ⌘⇧X): resta scritta, barrata. Con «• Elenco» e «1. Elenco» fai elenchi puntati o numerati (Invio continua l'elenco, Invio su una voce vuota lo chiude)."],
     ["Formato del testo","seleziona le parole e scegli <b>G</b> grassetto, <i>C</i> corsivo (⌘B, ⌘I), nei menu a tendina la grandezza (Aa), il colore o l'evidenziatore; senza selezione vale per tutta la riga. Per dare colore o evidenziatore a un appuntamento toccalo e scegli «Aspetto nell'agenda»."],
     ["Carattere","per cambiare solo alcune parole selezionale e scegli il carattere con «Abc» nella barra del formato (come grassetto e colore); per un solo appuntamento toccalo e scegli «Carattere» in «Aspetto nell'agenda». «Aa Carattere di base» in alto cambia invece il carattere di tutta l'agenda."],
     ["Post-it","con «＋ Post-it» attacchi un foglietto colorato alla settimana: scrivici sopra e spostalo trascinando la striscia in alto; con ⋯ cambi colore, carta, fermaglio e carattere o lo stacchi; sempre da ⋯ lo porti alla settimana prima, a quella dopo o a un'altra settimana (comodo per le cose non fatte)."],
@@ -5751,7 +5789,7 @@ function openTodoModal({id,date}={}){
         </div>
       </div>
       ${GCal.connected()?`<div class="row" id="todo-gcal-row"><label for="todo-gcal">Calendario Google</label><select id="todo-gcal">${GCal.calendars().map(c=>`<option value="${escapeHTML(c.id)}" ${c.id===((t&&GCal.calendar(t.gcal_calendar_id)&&t.gcal_calendar_id)||GCal.defaultCal())?"selected":""}>${escapeHTML(c.nome)}${GCal.shared(c)?" · condiviso con il socio":""}</option>`).join("")}</select><span class="hint" id="todo-gcal-hint"></span></div>`:""}
-      <div class="row"><label for="todo-notes">Note (facoltative)</label><textarea id="todo-notes" rows="3" placeholder="Dettagli, persone, luogo…">${escapeHTML(t?t.notes:"")}</textarea></div>
+      <div class="row"><label for="todo-notes">Note (facoltative)</label><textarea id="todo-notes" rows="3" placeholder="Dettagli, persone, luogo, link (es. un video YouTube)…">${escapeHTML(t?t.notes:"")}</textarea></div>
       ${styleable?`<div class="row" id="todo-style-row"><label>Aspetto nell'agenda</label>${nfStylePickerHTML(oldStyle)}<div class="pi-preview" style="height:auto;padding:8px 12px"><span class="ag-title" style="cursor:default"><span id="todo-style-preview">${escapeHTML(t.title)}</span></span></div></div>`:""}
       <div class="modal-actions">${t?`<button type="button" class="btn btn-danger" id="todo-delete">Elimina</button>`:"<span></span>"}<div><button type="button" class="btn btn-ghost" data-close>Annulla</button><button type="submit" class="btn btn-primary">Salva</button></div></div>
     </form>`;
@@ -6306,6 +6344,17 @@ document.addEventListener("paste",e=>{
   const ed=e.target.closest&&e.target.closest(".notes-edit"); if(!ed)return;
   e.preventDefault();
   document.execCommand("insertText",false,(e.clipboardData||window.clipboardData).getData("text/plain"));
+  // Il link incollato diventa subito cliccabile; il cursore resta subito dopo, fuori dal link.
+  setTimeout(()=>{
+    const sel=getSelection(), line=sel.rangeCount?notesLineOf(ed,sel.anchorNode):null;
+    const at=line?nfOffsetIn(line,sel.anchorNode,sel.anchorOffset):null;
+    notesLinkify(ed,{skipCaretLine:false});
+    if(line&&at!==null){
+      const[n,o]=nfNodeAt(line,at), a=n.parentNode&&n.parentNode.closest&&n.parentNode.closest("a"), r=document.createRange();
+      if(a&&o===n.length) r.setStartAfter(a); else r.setStart(n,o);
+      r.collapse(true); sel.removeAllRanges(); sel.addRange(r);
+    }
+  },0);
 });
 document.addEventListener("drop",e=>{ if(e.target.closest&&e.target.closest(".notes-edit")) e.preventDefault(); });
 // Sul telefono toccare il pulsante toglie il cursore dal testo: ci si ricorda dov'era.
@@ -6341,6 +6390,7 @@ async function convertAgendaText(iso,btn){
 // Uscendo dal riquadro (o cambiando scheda/finestra) il testo si salva subito.
 document.addEventListener("focusout",e=>{
   const ds=e.target.dataset||{};
+  if(e.target.classList&&e.target.classList.contains("notes-edit")) notesLinkify(e.target,{skipCaretLine:false});
   if(ds.agenda) Agenda.flush(ds.agenda);
   if(ds.postitText) Postit.flush(ds.postitText);
   if(ds.fmText) Forme.flush(ds.fmText);
