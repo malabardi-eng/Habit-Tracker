@@ -4648,6 +4648,76 @@ function openDoseModal({medId,date,back}={}){
   });
 }
 
+// «Medicina non segnata»: ho preso una medicina e non l'avevo registrata (anche una che non è nell'elenco, per più giorni).
+// Una medicina nuova si crea già conclusa (dal… al…) con le sue prese, così non risulta «dimenticata».
+function parseMedTimes(text){
+  const out=[]; for(const raw of String(text||"").split(/[,;\s]+/).filter(Boolean)){
+    const m=raw.match(/^(\d{1,2})[:.](\d{2})$/); if(!m||+m[1]>23||+m[2]>59) return null;
+    out.push(String(+m[1]).padStart(2,"0")+":"+m[2]);
+  }
+  return [...new Set(out)].sort();
+}
+function openMissedMedModal({date,back}={}){
+  const today=todayISO(), day=date&&date<=today?date:today;
+  const meds=[...Data.HEALTH.meds].sort((a,b)=>a.name.localeCompare(b.name,"it"));
+  openModal(`
+    <div class="modal-head"><h3>Medicina non segnata</h3><button class="icon-btn" data-close>✕</button></div>
+    <form id="missed-form" class="modal-form">
+      <div class="row"><label for="missed-med">Medicina</label><select id="missed-med"><option value="__new__">➕ Un'altra medicina (non è nell'elenco)</option>${meds.map(m=>`<option value="${m.id}">${escapeHTML(m.name)}${m.dose?" · "+escapeHTML(m.dose):""}${m.kind==="al_bisogno"?" (al bisogno)":""}</option>`).join("")}</select></div>
+      <div id="missed-new">
+        <div class="row-split"><div class="row"><label for="missed-name">Nome</label><input id="missed-name" maxlength="200" placeholder="Es. Brufen"></div><div class="row"><label for="missed-dose">Dose (facoltativa)</label><input id="missed-dose" maxlength="200" placeholder="Es. 600 mg"></div></div>
+        <div class="row"><label for="missed-reason">Perché (facoltativo)</label><input id="missed-reason" maxlength="500" placeholder="Es. cervicale"></div>
+      </div>
+      <div class="row-split"><div class="row"><label for="missed-from">Dal giorno</label><input type="date" id="missed-from" value="${day}" max="${today}" required></div><div class="row"><label for="missed-to">Al giorno</label><input type="date" id="missed-to" value="${day}" max="${today}" required></div></div>
+      <div class="row" id="missed-times-row"><label for="missed-times">A che ora (una o più, es. 08:00, 21:00)</label><input id="missed-times" maxlength="80" placeholder="08:00, 21:00"></div>
+      <div class="row"><label for="missed-note">Nota (facoltativa)</label><input id="missed-note" maxlength="500"></div>
+      <p class="hint" id="missed-hint"></p>
+      <div class="modal-actions"><span></span><div><button type="button" class="btn btn-ghost" data-close>Annulla</button><button type="submit" class="btn btn-primary">Salva</button></div></div>
+    </form>`);
+  bindModalClose();
+  const $=x=>document.getElementById(x), form=$("missed-form");
+  const selMed=()=>$("missed-med").value==="__new__"?null:Data.HEALTH.meds.find(x=>x.id===$("missed-med").value);
+  const sync=()=>{
+    const m=selMed(), regular=m&&m.kind==="regolare";
+    $("missed-new").style.display=m?"none":"";
+    $("missed-times-row").style.display=regular?"none":"";
+    $("missed-hint").textContent=regular?`Segno le prese previste (${medTimes(m).join(", ")||"nessun orario"}) nei giorni scelti, senza toccare quelle già segnate.`:m?"Segno una presa al giorno (con l'ora, se la scrivi).":"Crea la medicina, già conclusa, e segna una presa per ogni ora e giorno scelti.";
+  };
+  $("missed-med").addEventListener("change",sync); sync();
+  form.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const m=selMed(), from=$("missed-from").value, to=$("missed-to").value, note=$("missed-note").value.trim();
+    if(!from||!to||from>to){ alert("Controlla i giorni: «dal» deve venire prima di «al»."); return; }
+    if(to>today){ alert("Non posso segnare prese di giorni futuri."); return; }
+    if((new Date(to+"T12:00:00")-new Date(from+"T12:00:00"))/864e5>60){ alert("Al massimo 61 giorni alla volta."); return; }
+    const regular=m&&m.kind==="regolare";
+    const times=regular?medTimes(m):parseMedTimes($("missed-times").value);
+    if(times===null){ alert("Scrivi gli orari come 08:00, 21:00."); return; }
+    if(!m&&!times.length){ alert("Scrivi almeno un orario, per esempio 08:00."); return; }
+    if(!m&&!$("missed-name").value.trim()){ alert("Scrivi il nome della medicina."); return; }
+    const undo=modalBusy(form,"Salvataggio…");
+    let med=m;
+    if(!med){
+      med=await saveMed(null,{name:$("missed-name").value.trim(),dose:$("missed-dose").value.trim(),reason:$("missed-reason").value.trim(),kind:"regolare",status:"in_corso",start_date:from,end_date:to,times,weekdays:[],notes:""});
+      if(!med){ undo(); return; }
+    }
+    const asNeeded=med.kind==="al_bisogno", now=nowHHMM(); let made=0, skipped=0, failed=false;
+    for(let iso=from;iso<=to&&!failed;iso=TodoLogic.addDaysISO(iso,1)){
+      if(med.kind==="regolare"&&!medScheduledOn(med,iso)) continue;
+      for(const t of (asNeeded&&!times.length?[""]:times)){
+        if(iso===today&&t&&t>now){ skipped++; continue; }
+        if(!asNeeded&&medDoseFor(med,iso,t)) continue;
+        const row=await Data.healthSave("doses",null,asNeeded?{med_id:med.id,taken_on:iso,taken_time:t||null,note}:{med_id:med.id,taken_on:iso,slot:t,taken_time:null,note});
+        if(!row){ failed=true; break; } made++;
+      }
+    }
+    sortDoses(); closeModal(); render();
+    if(failed) alert(`Salvate ${made} prese, poi c'è stato un errore: controlla il calendario e ripeti per i giorni mancanti.`);
+    else if(skipped) alert(`Salvate ${made} prese. ${skipped} di oggi non le ho segnate perché l'ora non è ancora arrivata.`);
+    if(back) openMedDayModal(back);
+  });
+}
+
 function openAllergyModal(id){
   const a=id?Data.HEALTH.allergies.find(x=>x.id===id):null; if(id&&!a) return;
   openModal(`
@@ -4807,7 +4877,7 @@ function renderMedicine(){
       ${statTile("✗","Dimenticate",st.missed.length,"salute","negli ultimi 30 giorni")}
       ${statTile("💊","In corso",active.length,"salute","regolari e al bisogno")}
     </div>
-    <div class="card"><div class="card-header"><h3>📌 Oggi</h3>${prnMeds.length?healthAddBtn("health-dose-new","＋ Presa al bisogno",`data-date="${today}"`):""}</div>
+    <div class="card"><div class="card-header"><h3>📌 Oggi</h3><div class="health-dose-actions">${healthAddBtn("health-missed-new","＋ Medicina non segnata",`data-date="${today}"`)}${prnMeds.length?healthAddBtn("health-dose-new","＋ Presa al bisogno",`data-date="${today}"`):""}</div></div>
       ${items.length?`<div class="rlist">${items.map(i=>medSlotRowHTML(i)).join("")}</div>`:emptyState(regular.length?"Nessuna medicina da prendere oggi.":"Aggiungi le medicine che prendi con «+ Nuova medicina»: qui le spunterai ogni giorno.")}
       ${prnToday.length?`<div class="health-sec">Al bisogno</div><div class="rlist">${prnToday.map(d=>doseRowHTML(d,{back:today})).join("")}</div>`:""}
     </div>
@@ -4826,7 +4896,7 @@ function medDayBodyHTML(iso){
     +(bps.length?`<div class="health-sec">Pressione</div><div class="rlist">${bps.map(r=>bpRowHTML(r)).join("")}</div>`:"");
   return (body||emptyState(iso>today?"Nessuna medicina prevista.":"Nessuna medicina in questo giorno."))
     +(iso<today&&items.some(i=>!i.done)?`<p class="hint" style="margin-top:8px">Se l'avevi presa e non l'avevi segnata, tocca il cerchietto: resta «presa», senza orario.</p>`:"")
-    +(iso<=today&&(prnMeds||Data.bpAvailable)?`<div class="health-dose-actions">${prnMeds?healthAddBtn("health-dose-new","＋ Presa al bisogno",`data-date="${iso}" data-back="${iso}"`):""}${Data.bpAvailable&&bps.length<BP_MAX_PER_DAY?healthAddBtn("bp-new","＋ Pressione",`data-date="${iso}" data-back="${iso}"`):""}</div>`:"");
+    +(iso<=today?`<div class="health-dose-actions">${healthAddBtn("health-missed-new","＋ Medicina non segnata",`data-date="${iso}" data-back="${iso}"`)}${prnMeds?healthAddBtn("health-dose-new","＋ Presa al bisogno",`data-date="${iso}" data-back="${iso}"`):""}${Data.bpAvailable&&bps.length<BP_MAX_PER_DAY?healthAddBtn("bp-new","＋ Pressione",`data-date="${iso}" data-back="${iso}"`):""}</div>`:"");
 }
 function openMedDayModal(iso){
   const label=new Date(iso+"T12:00:00").toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
@@ -6257,6 +6327,7 @@ document.addEventListener("click",e=>{
   else if(action==="health-exam-toggle"){ btn.disabled=true; toggleExam(btn.dataset.id).finally(()=>{ btn.disabled=false; refreshHealthDay(); }); }
   else if(action==="health-med-new") openMedModal(null);
   else if(action==="health-med-edit") openMedModal(btn.dataset.id);
+  else if(action==="health-missed-new") openMissedMedModal({date:btn.dataset.date,back:btn.dataset.back});
   else if(action==="health-dose-new") openDoseModal({medId:btn.dataset.med,date:btn.dataset.date,back:btn.dataset.back});
   else if(action==="health-dose-delete"){
     const d=Data.HEALTH.doses.find(x=>x.id===btn.dataset.id); const m=d&&Data.HEALTH.meds.find(x=>x.id===d.med_id);
