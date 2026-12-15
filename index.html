@@ -506,6 +506,14 @@ a.attach-name{color:var(--c-todo);text-decoration:underline;}
 .notes-edit{position:relative;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;}
 .notes-edit>div{min-height:var(--lh);}
 .notes-edit .struck{text-decoration:line-through;text-decoration-color:var(--paper-soft);color:var(--paper-soft);}
+/* note della settimana: quadratino a sinistra di ogni riga; con la spunta verde la riga non viene più ricordata nel Buongiorno (salvata come «[ok] testo») */
+.notes-edit.tickable{padding-left:26px;}
+.notes-edit.tickable>div{position:relative;}
+.notes-edit.tickable>div::before{content:"";position:absolute;left:-23px;top:calc((var(--lh) - 15px)/2);width:15px;height:15px;box-sizing:border-box;border:1.5px solid var(--paper-soft);border-radius:4px;opacity:.55;cursor:pointer;font-size:12px;font-weight:700;line-height:12px;text-align:center;text-indent:0;color:#fff;user-select:none;-webkit-user-select:none;}
+.notes-edit.tickable>div:hover::before{opacity:1;border-color:var(--nf-c3);}
+.notes-edit.tickable>div:has(>br:only-child)::before,.notes-edit.tickable>div:empty::before{display:none;}
+.notes-edit.tickable>div.ticked::before{content:"✓";background:var(--nf-c3);border-color:var(--nf-c3);opacity:1;}
+.notes-edit.tickable>div.ticked{opacity:.72;}
 /* elenchi: «• » e «1. » sono testo semplice; le righe che vanno a capo restano allineate dopo il segno */
 .notes-edit>div.li-b{padding-left:1em;text-indent:-1em;}
 .notes-edit>div.li-n{padding-left:1.5em;text-indent:-1.5em;}
@@ -3643,8 +3651,16 @@ function autosizeRuled(el){ el.style.height="auto"; el.style.height=el.scrollHei
 
 // Note della settimana: testo libero, una riga barrata si salva come «~~testo~~» (come in Markdown).
 function notesStruck(line){ const m=/^~~(.*\S.*)~~$/.exec(line); return m?m[1]:null; }
-function notesToHTML(text){
-  return text.split("\n").map(l=>{ const s=notesStruck(l); return s===null?`<div>${notesLineHTML(l)||"<br>"}</div>`:`<div class="struck">${notesLineHTML(s)}</div>`; }).join("");
+// Spunta verde (solo note della settimana): la riga si salva con «[ok] » davanti; il Buongiorno non la ricorda più.
+const NOTES_TICK="[ok] ";
+function notesTicked(line){ return line.startsWith(NOTES_TICK)&&line.slice(NOTES_TICK.length).trim()?line.slice(NOTES_TICK.length):null; }
+function notesToHTML(text,ticks){
+  return text.split("\n").map(l=>{
+    let tk=false; if(ticks){ const t=notesTicked(l); if(t!==null){ tk=true; l=t; } }
+    const cls=(tk?"ticked":"");
+    const s=notesStruck(l);
+    return s===null?`<div${cls?` class="${cls}"`:""}>${notesLineHTML(l)||"<br>"}</div>`:`<div class="${(cls+" struck").trim()}">${notesLineHTML(s)}</div>`;
+  }).join("");
 }
 // Come nfLineHTML, ma gli indirizzi web diventano link (si aprono con un clic; il testo salvato non cambia).
 function notesLineHTML(line){ return nfParse(line).map(r=>r.st?`<span class="${nfClasses(r.st)}">${linkifyHTML(r.text)}</span>`:linkifyHTML(r.text)).join(""); }
@@ -3873,10 +3889,10 @@ function notesNodeText(n){
 // Dal riquadro al testo da salvare: ogni riga di primo livello è una riga; quelle con class «struck» sono barrate.
 function notesFromEditor(ed){
   const lines=[]; let loose=null;
-  const add=(text,struck)=>{ for(const l of text.split("\n")) lines.push(struck&&l.trim()?"~~"+l+"~~":l); };
+  const add=(text,struck,tick)=>{ for(const l of text.split("\n")){ let o=struck&&l.trim()?"~~"+l+"~~":l; if(tick&&l.trim()) o=NOTES_TICK+o; lines.push(o); } };
   const endLoose=()=>{ if(loose!==null){ add(nfEncodeRuns(loose),false); loose=null; } };
   for(const n of ed.childNodes){
-    if(n.nodeType===1&&NOTES_BLOCK.test(n.nodeName)){ endLoose(); add(nfEncodeRuns(nfNodeRuns(n)).replace(/\n$/,""),n.classList.contains("struck")); }
+    if(n.nodeType===1&&NOTES_BLOCK.test(n.nodeName)){ endLoose(); add(nfEncodeRuns(nfNodeRuns(n)).replace(/\n$/,""),n.classList.contains("struck"),n.classList.contains("ticked")); }
     else if(n.nodeName==="BR"){ add(loose?nfEncodeRuns(loose):"",false); loose=null; }
     else loose=(loose||[]).concat(nfNodeRuns(n));
   }
@@ -3886,6 +3902,18 @@ function notesFromEditor(ed){
 }
 function notesLineOf(ed,node){ while(node&&node.parentNode!==ed) node=node.parentNode; return node&&node!==ed?node:null; }
 function notesCaretTo(node,atStart){ const r=document.createRange(); r.selectNodeContents(node); r.collapse(!!atStart); const s=getSelection(); s.removeAllRanges(); s.addRange(r); }
+// Clic sul quadratino a sinistra di una riga delle note della settimana: mette o toglie la spunta verde.
+document.addEventListener("click",e=>{
+  const ed=e.target.closest&&e.target.closest(".notes-edit.tickable"); if(!ed||ed.getAttribute("contenteditable")!=="true") return;
+  const box=ed.getBoundingClientRect(), pad=parseFloat(getComputedStyle(ed).paddingLeft)||26;
+  if(e.clientX>box.left+pad-2) return;
+  const line=[...ed.children].find(d=>{ const r=d.getBoundingClientRect(); return e.clientY>=r.top&&e.clientY<r.bottom; });
+  if(!line||!line.textContent.trim()) return;
+  e.preventDefault();
+  const on=!line.classList.contains("ticked");
+  line.classList.toggle("ticked",on); if(on) line.classList.remove("struck");
+  notesSave(ed);
+});
 // Clic su una riga vuota sotto il testo (note della settimana e Diario): il cursore va su quella riga,
 // come su un foglio a righe, invece che in fondo al testo. Le righe vuote in fondo non vengono salvate.
 document.addEventListener("click",e=>{
@@ -3913,6 +3941,7 @@ function notesWrapLine(ed,node){
 function notesTidy(ed){
   if(!ed.textContent&&!ed.querySelector("div")){ ed.innerHTML="<div><br></div>"; notesCaretTo(ed.firstChild,true); }
   for(const d of ed.querySelectorAll(":scope>.struck")) if(!d.textContent.trim()) d.classList.remove("struck");
+  for(const d of ed.querySelectorAll(":scope>.ticked")) if(!d.textContent.trim()) d.classList.remove("ticked");
   for(const d of ed.querySelectorAll(":scope>div")){ const p=notesListPrefix(d.textContent); d.classList.toggle("li-b",p==="• "); d.classList.toggle("li-n",!!p&&p!=="• "); }
   ed.classList.toggle("empty",!ed.textContent.trim()&&ed.querySelectorAll(":scope>div").length<=1);
 }
@@ -3995,8 +4024,8 @@ function notesEnter(ed,e){
   const sel=getSelection(); if(!sel.rangeCount)return;
   const r=sel.getRangeAt(0), line=notesLineOf(ed,r.startContainer);
   if(!line||!line.classList) return;
-  const prefix=notesListPrefix(line.textContent), struck=line.classList.contains("struck");
-  if(!prefix&&!struck) return;
+  const prefix=notesListPrefix(line.textContent), struck=line.classList.contains("struck"), ticked=line.classList.contains("ticked");
+  if(!prefix&&!struck&&!ticked) return;
   e.preventDefault();
   if(prefix&&r.collapsed&&line.textContent===prefix){ notesSetPrefix(line,""); notesCaretTo(line,true); notesRenumber(ed); notesSave(ed); return; }
   r.deleteContents();
@@ -4004,7 +4033,8 @@ function notesEnter(ed,e){
   if(!head.toString()){ const empty=document.createElement("div"); empty.innerHTML="<br>"; ed.insertBefore(empty,line); notesCaretTo(line,true); notesRenumber(ed); notesSave(ed); return; }
   const tail=document.createRange(); tail.setStart(r.startContainer,r.startOffset); tail.setEnd(line,line.childNodes.length);
   const div=document.createElement("div"); div.appendChild(tail.extractContents());
-  if(struck&&div.textContent.trim()) div.className="struck";
+  if(struck&&div.textContent.trim()) div.classList.add("struck");
+  if(ticked&&div.textContent.trim()) div.classList.add("ticked");
   if(!line.textContent) line.innerHTML="<br>";
   const next=!prefix?"":prefix==="• "?"• ":"1. ";
   if(next){ if(div.textContent) div.insertBefore(document.createTextNode(next),div.firstChild); else div.textContent=next; }
@@ -4109,7 +4139,7 @@ function renderAgendaMonth(){
     cells.push(`<button type="button" class="mcell ${iso.slice(0,7)!==first.slice(0,7)?"out":""} ${iso===today?"today":""} ${dow>=5?"weekend":""}" data-action="agenda-open-day" data-date="${iso}" aria-label="${long}${ev.length?`, ${ev.length} ${ev.length===1?"voce":"voci"}`:""}">`+
       `<strong class="mnum">${d.getDate()}</strong>${evHTML}${ev.length>3?`<span class="mmore d">+${ev.length-3} altre</span>`:""}${ev.length>2?`<span class="mmore m">+${ev.length-2}</span>`:""}</button>`);
   }
-  const notes=weeks.map(mon=>[mon,Agenda.value("w",mon).split("\n").map(l=>l.trim()).filter(Boolean).map(l=>{ const s=notesStruck(l); return s===null?nfLineHTML(l):`<s>${nfLineHTML(s)}</s>`; }).join(" · ")]).filter(([,t])=>t);
+  const notes=weeks.map(mon=>[mon,Agenda.value("w",mon).split("\n").map(l=>l.trim()).filter(l=>l&&notesTicked(l)===null).map(l=>{ const s=notesStruck(l); return s===null?nfLineHTML(l):`<s>${nfLineHTML(s)}</s>`; }).join(" · ")]).filter(([,t])=>t);
   const notesHTML=notes.length?`<div class="mnotes"><h4>Note delle settimane</h4>${notes.map(([mon,t])=>`<button type="button" class="mnote" data-action="agenda-open-notes" data-date="${mon}"><span>sett. ${isoWeekNumber(mon)} · ${weekLabel(new Date(mon+"T12:00:00"),new Date(TodoLogic.addDaysISO(mon,6)+"T12:00:00"))}</span><span>${t}</span></button>`).join("")}</div>`:"";
   const isNow=today.slice(0,7)===first.slice(0,7);
   return `
@@ -4197,7 +4227,7 @@ function renderAgenda(){
         <div class="npage-head"><div class="npage-months"><span>Note</span></div><div class="notes-head-right"><div class="npage-wnum">${label}</div><div class="notes-tools">${formeButtonHTML("note")}${Data.postitAvailable?`<button type="button" class="notes-strike" data-action="postit-new" title="Attacca un post-it a questa settimana: scegli colore, grandezza, carta e fermaglio">＋ Post-it</button>`:""}${Data.polaroidAvailable?`<button type="button" class="notes-strike" data-action="polaroid-new" title="Attacca una foto a questa settimana come una polaroid: dal Mac o dal Diario, con didascalia e fermaglio">＋ Polaroid</button>`:""}<button type="button" class="notes-strike" data-action="notes-list" data-kind="b" title="Elenco puntato sulla riga dove sei o su quelle selezionate; ripremi per toglierlo (⌘⇧8). Anche scrivendo «- » a inizio riga">• Elenco</button><button type="button" class="notes-strike" data-action="notes-list" data-kind="n" title="Elenco numerato sulla riga dove sei o su quelle selezionate; ripremi per toglierlo (⌘⇧7). Anche scrivendo «1. » a inizio riga">1. Elenco</button><button type="button" class="notes-strike" data-action="notes-strike" title="Barra la riga dove sei, o tutte quelle selezionate; ripremi per togliere la barra (⌘⇧X)"><s>Barra</s> riga</button></div></div></div>
         ${notesFormatBarHTML()}
         <div class="notes-body" ${minH?`style="min-height:${minH}px"`:""}>
-        <div class="ruled notes-edit ${notesText.trim()?"":"empty"}" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true" data-agenda="w:${from}" data-placeholder="Note della settimana…" aria-label="Note della settimana ${label}">${notesToHTML(notesText)}</div>
+        <div class="ruled notes-edit tickable ${notesText.trim()?"":"empty"}" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true" data-agenda="w:${from}" data-placeholder="Note della settimana…" aria-label="Note della settimana ${label}">${notesToHTML(notesText,true)}</div>
         ${postits.length?`<div class="postit-layer">${postits.map(p=>postitHTML(p)).join("")}</div>`:""}
         </div>
         <div class="npage-foot">settimana ${isoWeekNumber(from)}</div>
